@@ -17,6 +17,13 @@ type NextCard =
   | { state: "caught_up" }
   | { state: "error"; message: string };
 
+/** What a card shows after you mark its episode; kept until the page reloads. */
+export type MarkedNext =
+  | { state: "ready"; episode: QueuedEpisode }
+  | { state: "finished"; ended: boolean; last: QueuedEpisode };
+
+type Override = { next: MarkedNext; sortDate: string };
+
 export type QueueItem = {
   showId: number;
   title: string;
@@ -37,8 +44,13 @@ export function UpNextQueue({
   today: string;
   items: QueueItem[];
 }) {
-  const [gone, setGone] = useState<number[]>([]);
-  const visible = items.filter((item) => !gone.includes(item.showId));
+  // A marked card follows its next episode: it stays in Ready to watch if that one is
+  // out, moves to Coming up if not, or says Ended or Caught up until you reload.
+  const [overrides, setOverrides] = useState<Record<number, Override>>({});
+  const visible = items.map((item) => {
+    const override = overrides[item.showId];
+    return override ? { ...item, next: override.next, sortDate: override.sortDate } : { ...item, sortDate: null };
+  });
 
   const notice =
     unavailable > 0 ? (
@@ -64,16 +76,21 @@ export function UpNextQueue({
     );
   }
 
-  const airDateOf = (item: QueueItem) =>
+  type Shown = (typeof visible)[number];
+  const airDateOf = (item: Shown) =>
     item.next.state === "ready" ? (item.next.episode.airDate ?? "") : "";
+  // A finished card keeps the place of the episode you just marked.
+  const sortDateOf = (item: Shown) => item.sortDate ?? airDateOf(item);
   // Coming up: not aired yet, soonest first. Ready: aired, newest first, so new
   // episodes of current shows sit above old backlog.
-  const comingUp = visible.filter((item) => airDateOf(item) > today);
+  const comingUp = visible
+    .filter((item) => airDateOf(item) > today)
+    .sort((left, right) => airDateOf(left).localeCompare(airDateOf(right)));
   const ready = visible
     .filter((item) => airDateOf(item) <= today)
-    .sort((left, right) => airDateOf(right).localeCompare(airDateOf(left)));
+    .sort((left, right) => sortDateOf(right).localeCompare(sortDateOf(left)));
 
-  const renderList = (list: QueueItem[]) => (
+  const renderList = (list: Shown[]) => (
     <ul className="grid gap-3 lg:grid-cols-2">
       {list.map((item) => (
         <li key={item.showId}>
@@ -84,10 +101,11 @@ export function UpNextQueue({
             posterUrl={item.posterUrl}
             next={item.next}
             today={today}
-            onCaughtUp={() => {
-              setGone((current) =>
-                current.includes(item.showId) ? current : [...current, item.showId],
-              );
+            onMarked={(next, marked) => {
+              setOverrides((current) => ({
+                ...current,
+                [item.showId]: { next, sortDate: marked.airDate ?? "" },
+              }));
             }}
           />
         </li>

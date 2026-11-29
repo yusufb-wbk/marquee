@@ -37,12 +37,13 @@ export async function nextEpisodesFor(
   shows: readonly { tmdbId: number; watched: ReadonlySet<string> }[],
   /** From prefetchSchedules, to read schedules while the library loads. */
   prefetched?: Promise<SavedSchedules>,
-): Promise<{ next: NextLookup[]; stats: ScheduleStats }> {
+): Promise<{ next: NextLookup[]; statuses: (string | null)[]; stats: ScheduleStats }> {
   const { supabase, saved } = await (prefetched ??
     prefetchSchedules(userId, shows.map((show) => show.tmdbId)));
   const now = Date.now();
 
   const results = new Array<NextLookup>(shows.length);
+  const statuses = new Array<string | null>(shows.length).fill(null);
   const fetchNow: number[] = [];
   const refreshLater: number[] = [];
   shows.forEach((show, index) => {
@@ -53,6 +54,7 @@ export async function nextEpisodesFor(
       return;
     }
     results[index] = next;
+    statuses[index] = schedule.showStatus;
     if (!isScheduleFresh(schedule.refreshedAt, schedule.showStatus, now)) {
       refreshLater.push(index);
     }
@@ -63,6 +65,7 @@ export async function nextEpisodesFor(
     const show = shows[index]!;
     const built = await buildFromTmdb(show.tmdbId, show.watched);
     results[index] = built.next;
+    statuses[index] = built.showStatus;
     if (built.next.state !== "error") {
       toSave.push({ tmdbId: show.tmdbId, built });
     }
@@ -82,6 +85,7 @@ export async function nextEpisodesFor(
 
   return {
     next: results,
+    statuses,
     stats: { saved: shows.length - fetchNow.length, fetched: fetchNow.length, stale: refreshLater.length },
   };
 }
@@ -103,14 +107,18 @@ export async function prefetchSchedules(userId: string, ids?: number[]): Promise
 
 export type ScheduleStats = { saved: number; fetched: number; stale: number };
 
-/** Next episode for one show, for example right after you mark an episode. */
+/**
+ * Next episode for one show, for example right after you mark an episode, and
+ * whether the show has ended (TMDB status Ended or Canceled).
+ */
 export async function lookupNextEpisode(
   userId: string,
   showId: number,
   watched: ReadonlySet<string>,
-): Promise<NextLookup> {
-  const { next } = await nextEpisodesFor(userId, [{ tmdbId: showId, watched }]);
-  return next[0]!;
+): Promise<{ next: NextLookup; ended: boolean }> {
+  const { next, statuses } = await nextEpisodesFor(userId, [{ tmdbId: showId, watched }]);
+  const status = statuses[0];
+  return { next: next[0]!, ended: status === "Ended" || status === "Canceled" };
 }
 
 /** Loads the show and every season you still need, and works out the next episode. */

@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 
 import { Poster } from "@/components/poster";
+import type { MarkedNext } from "@/components/up-next-queue";
 import { TitleLink } from "@/components/title-link";
 import { airHero, confirmedThisYear } from "@/lib/calendar";
 import { libraryNotice } from "@/lib/library/notices";
@@ -63,17 +64,18 @@ export function QueuedShow({
   posterUrl,
   next,
   today,
-  onCaughtUp,
+  onMarked,
 }: {
   csrf: string;
   showId: number;
   title: string;
   posterUrl: string | null;
-  next: NextCard;
+  next: NextCard | MarkedNext;
   today: string;
-  onCaughtUp: () => void;
+  /** After a mark: what the card shows next, and the episode that was marked. */
+  onMarked: (next: MarkedNext, marked: QueuedEpisode) => void;
 }) {
-  const [current, setCurrent] = useState(next);
+  const current = next;
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -90,15 +92,13 @@ export function QueuedShow({
       setNotice(libraryNotice(result.error)?.title ?? "That change was not saved");
       return;
     }
+    const marked = current.episode;
     const following = readNext(result.data) ?? { state: "caught_up" };
-    if (
-      following.state !== "ready" ||
-      !confirmedThisYear(following.episode.airDate, today)
-    ) {
-      onCaughtUp();
+    if (following.state === "ready" && confirmedThisYear(following.episode.airDate, today)) {
+      onMarked(following, marked);
       return;
     }
-    setCurrent(following);
+    onMarked({ state: "finished", ended: readEnded(result.data), last: marked }, marked);
   }
 
   if (current.state === "error") {
@@ -117,6 +117,18 @@ export function QueuedShow({
 
   if (current.state === "caught_up") {
     return null;
+  }
+
+  if (current.state === "finished") {
+    return (
+      <FinishedCard
+        showId={showId}
+        title={title}
+        posterUrl={posterUrl}
+        ended={current.ended}
+        last={current.last}
+      />
+    );
   }
 
   const hero = airHero(today, current.episode.airDate);
@@ -191,6 +203,54 @@ export function QueuedShow({
             </span>
           </form>
         )}
+      </div>
+    </div>
+  );
+}
+
+function readEnded(data: unknown): boolean {
+  return typeof data === "object" && data !== null && "ended" in data && data.ended === true;
+}
+
+/**
+ * The card after you mark the last episode there is: "Ended", or "Caught up" when
+ * more may come. It goes away when the page reloads.
+ */
+function FinishedCard({
+  showId,
+  title,
+  posterUrl,
+  ended,
+  last,
+}: {
+  showId: number;
+  title: string;
+  posterUrl: string | null;
+  ended: boolean;
+  last: QueuedEpisode;
+}) {
+  return (
+    <div className="flex gap-4 rounded-3xl border border-line bg-card p-3 opacity-80">
+      <Link href={`/tv/${showId}`} className="shrink-0" tabIndex={-1} aria-hidden="true">
+        <Poster src={posterUrl} title={title} />
+      </Link>
+      <Link href={`/tv/${showId}`} className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-1">
+        <span className="line-clamp-2 font-display text-xl leading-tight">{title}</span>
+        <span className="truncate text-sm text-muted">
+          S{last.seasonNumber} E{last.episodeNumber} watched
+        </span>
+        <span className="text-xs text-muted">
+          {ended ? "That was the last episode." : "No date for the next episode yet."}
+        </span>
+      </Link>
+      <div
+        role="status"
+        className="grid w-16 shrink-0 content-center justify-items-center gap-1 self-stretch border-l border-line pl-3 text-center text-notice"
+      >
+        <CheckIcon />
+        <span className="text-[0.65rem] font-semibold uppercase leading-tight tracking-wide">
+          {ended ? "Ended" : "Caught up"}
+        </span>
       </div>
     </div>
   );

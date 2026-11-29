@@ -7,7 +7,7 @@ import { saveEpisode } from "@/lib/library/save";
 import { lookupNextEpisode, watchedKeys, type NextLookup } from "@/lib/library/up-next";
 
 export async function POST(request: NextRequest) {
-  return postLibrary<true | { next: NextLookup }>(request, async (userId, formData) => {
+  return postLibrary<true | { next: NextLookup; ended?: boolean }>(request, async (userId, formData) => {
     const showId = parsePositiveInt(readText(formData.get("showId")));
     const seasonNumber = parseSeasonNumber(readText(formData.get("season")));
     const episodeNumber = parsePositiveInt(readText(formData.get("episode")));
@@ -39,12 +39,12 @@ export async function POST(request: NextRequest) {
         },
       };
     }
-    const next = await lookupNextEpisode(
+    const { next, ended } = await lookupNextEpisode(
       userId,
       showId,
       watchedKeys(progress.data.episodes),
     );
-    return { ok: true as const, data: { next } };
+    return { ok: true as const, data: { next, ended } };
   });
 }
 
