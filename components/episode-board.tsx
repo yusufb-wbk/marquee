@@ -332,7 +332,8 @@ function SeasonWatch({
 /**
  * One episode as a compact row: a still, the title and facts, and a round check
  * that marks it watched or not in one tap. The ⋯ menu holds "Watched up to here"
- * and the summary.
+ * and the summary. An episode that has not aired shows "Soon", but the menu can
+ * still mark it, since episodes often come out online early.
  */
 function EpisodeRow({
   csrf,
@@ -430,7 +431,7 @@ function EpisodeRow({
             ) : null}
           </div>
           <div className="flex shrink-0 flex-col items-center gap-1">
-            {upcoming ? (
+            {upcoming && !watched ? (
               <span className="grid size-10 place-items-center rounded-full border border-dashed border-line text-[0.6rem] font-semibold uppercase text-muted">
                 Soon
               </span>
@@ -470,17 +471,27 @@ function EpisodeRow({
         </div>
         {menu ? (
           <div className="flex flex-wrap gap-2 pl-[7.75rem] sm:pl-[9.75rem]">
-            {!upcoming ? (
+            {upcoming && !watched ? (
               <button
                 type="submit"
                 name="intent"
-                value="upto"
+                value="watch"
                 disabled={busy}
-                className="inline-flex h-9 items-center rounded-full border border-line px-3 text-sm font-semibold disabled:opacity-60"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-sm font-semibold disabled:opacity-60"
               >
-                {pending === "upto" ? "Saving…" : "Watched up to here"}
+                <CheckIcon className="h-4 w-4" />
+                {pending === "watch" ? "Saving…" : "Mark as watched"}
               </button>
             ) : null}
+            <button
+              type="submit"
+              name="intent"
+              value="upto"
+              disabled={busy}
+              className="inline-flex h-9 items-center rounded-full border border-line px-3 text-sm font-semibold disabled:opacity-60"
+            >
+              {pending === "upto" ? "Saving…" : "Watched up to here"}
+            </button>
             <button
               type="button"
               onClick={() => {
