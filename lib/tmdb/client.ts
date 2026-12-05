@@ -328,6 +328,14 @@ async function searchTitlesCached(query: string): Promise<SearchTitle[]> {
 
 export async function getTvShow(id: number): Promise<TmdbResult<TvShow>> {
   await connection();
+  return getTvShowInBackground(id);
+}
+
+/**
+ * getTvShow for work inside after(), where connection() is not allowed. Use it only
+ * there: in a page it would let Next.js prerender the TMDB data.
+ */
+export async function getTvShowInBackground(id: number): Promise<TmdbResult<TvShow>> {
   const blocked = gateTmdb();
   if (blocked) {
     return { ok: false, error: blocked };
@@ -352,6 +360,14 @@ export async function getTvSeason(
   seasonNumber: number,
 ): Promise<TmdbResult<TvSeason>> {
   await connection();
+  return getTvSeasonInBackground(id, seasonNumber);
+}
+
+/** getTvSeason for work inside after(); see getTvShowInBackground. */
+export async function getTvSeasonInBackground(
+  id: number,
+  seasonNumber: number,
+): Promise<TmdbResult<TvSeason>> {
   const blocked = gateTmdb();
   if (blocked) {
     return { ok: false, error: blocked };

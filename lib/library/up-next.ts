@@ -17,7 +17,12 @@ import {
   type StoredSeason,
 } from "@/lib/schedule";
 import { getSupabaseEnv } from "@/lib/supabase/env";
-import { getTvSeason, getTvShow } from "@/lib/tmdb/client";
+import {
+  getTvSeason,
+  getTvSeasonInBackground,
+  getTvShow,
+  getTvShowInBackground,
+} from "@/lib/tmdb/client";
 
 export type { NextLookup, QueuedEpisode } from "@/lib/schedule";
 
@@ -53,9 +58,16 @@ export async function nextEpisodesFor(
       fetchNow.push(index);
       return;
     }
+    const fresh = isScheduleFresh(schedule.refreshedAt, schedule.showStatus, now);
+    // Caught up on a show still on air is when new episodes appear, so a stale
+    // schedule is not trusted there: load it now rather than after this load.
+    if (!fresh && next.state === "caught_up" && !isEndedStatus(schedule.showStatus)) {
+      fetchNow.push(index);
+      return;
+    }
     results[index] = next;
     statuses[index] = schedule.showStatus;
-    if (!isScheduleFresh(schedule.refreshedAt, schedule.showStatus, now)) {
+    if (!fresh) {
       refreshLater.push(index);
     }
   });
@@ -76,7 +88,8 @@ export async function nextEpisodesFor(
     after(async () => {
       const refreshed = await mapWithLimit(refreshLater, TMDB_CONCURRENCY, async (index) => {
         const show = shows[index]!;
-        return { tmdbId: show.tmdbId, built: await buildFromTmdb(show.tmdbId, show.watched) };
+        // Inside after(): the background TMDB calls, which do not need the request.
+        return { tmdbId: show.tmdbId, built: await buildFromTmdb(show.tmdbId, show.watched, background) };
       });
       const rows = [...toSave, ...refreshed.filter((item) => item.built.next.state !== "error")];
       await saveSchedules(supabase, userId, rows);
@@ -118,18 +131,30 @@ export async function lookupNextEpisode(
 ): Promise<{ next: NextLookup; ended: boolean }> {
   const { next, statuses } = await nextEpisodesFor(userId, [{ tmdbId: showId, watched }]);
   const status = statuses[0];
-  return { next: next[0]!, ended: status === "Ended" || status === "Canceled" };
+  return { next: next[0]!, ended: isEndedStatus(status ?? null) };
+}
+
+type TmdbSource = { show: typeof getTvShow; season: typeof getTvSeason };
+const inRequest: TmdbSource = { show: getTvShow, season: getTvSeason };
+const background: TmdbSource = { show: getTvShowInBackground, season: getTvSeasonInBackground };
+
+function isEndedStatus(status: string | null): boolean {
+  return status === "Ended" || status === "Canceled";
 }
 
 /** Loads the show and every season you still need, and works out the next episode. */
-async function buildFromTmdb(showId: number, watched: ReadonlySet<string>): Promise<Built> {
-  const show = await getTvShow(showId);
+async function buildFromTmdb(
+  showId: number,
+  watched: ReadonlySet<string>,
+  tmdb: TmdbSource = inRequest,
+): Promise<Built> {
+  const show = await tmdb.show(showId);
   if (!show.ok) {
     return { next: { state: "error", message: show.error.message }, seasons: [], showStatus: null };
   }
   const regular = show.data.seasons.filter((season) => season.seasonNumber > 0);
   const needed = seasonsToStore(regular, watched);
-  const loaded = await Promise.all(needed.map((number) => getTvSeason(showId, number)));
+  const loaded = await Promise.all(needed.map((number) => tmdb.season(showId, number)));
   const episodesBySeason = new Map<number, StoredSeason["episodes"]>();
   for (const [index, season] of loaded.entries()) {
     if (!season.ok) {
